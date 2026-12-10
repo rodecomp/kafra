@@ -163,15 +163,21 @@ pub(crate) fn in_parallel<I: Sync, T: Send>(items: &[I], jobs: usize, work: impl
 /// under several paths (many pictures are) is encoded once. None: it's kept as it was.
 type Encodings = Mutex<HashMap<(u64, u64, String, Option<u8>, Option<u8>, bool), Arc<OnceLock<Option<Encoded>>>>>;
 
-fn store_file(grf: &Grf, path: &str, temp: &Path, encodings: &Encodings) -> Option<Encoded> {
-    // A sealed entry goes in as the GRF holds it: only the client opens it.
+/// A sealed entry as it goes in: as the GRF holds it, since only the client opens it. Ok(None) if `path` isn't one;
+/// Err if the GRF can't give it back (said on stderr).
+fn sealed(grf: &Grf, path: &str) -> Result<Option<Encoded>, ()> {
     match grf.sealed(path) {
-        Ok(Some(sealed)) => return Some(Encoded { transform: kafra::SEALED, flags: sealed.flags, data: sealed.data, size: sealed.size }),
-        Ok(None) => {}
+        Ok(sealed) => Ok(sealed.map(|sealed| Encoded { transform: kafra::SEALED, flags: sealed.flags, data: sealed.data, size: sealed.size })),
         Err(error) => {
             eprintln!("{path}: {error}; left out");
-            return None;
+            Err(())
         }
+    }
+}
+
+fn store_file(grf: &Grf, path: &str, temp: &Path, encodings: &Encodings) -> Option<Encoded> {
+    if let Some(sealed) = sealed(grf, path).ok()? {
+        return Some(sealed);
     }
     let bytes = read(grf, path)?;
     if !matches!(extension(path), "bmp" | "tga" | "jpg" | "jpeg" | "png" | "wav" | "gnd") {
@@ -206,6 +212,9 @@ fn read(grf: &Grf, path: &str) -> Option<Vec<u8>> {
 }
 
 fn store_altitude(grf: &Grf, path: &str, grounds: &HashMap<&str, &[u8]>) -> Option<Encoded> {
+    if let Some(sealed) = sealed(grf, path).ok()? {
+        return Some(sealed);
+    }
     let bytes = read(grf, path)?;
     let ground_path = path.replace(".gat", ".gnd");
     let Some(ground) = grounds.get(ground_path.as_str()) else { return Some(Encoded::raw(bytes)) };
