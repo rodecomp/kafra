@@ -7,7 +7,7 @@
 //! # Ok::<(), kafra::Error>(())
 //! ```
 //!
-//! Features: `rebuild` (on by default) brings the AVIF and Opus decoders that pictures, sounds and grounds need;
+//! Features: `rebuild` (on by default) brings the WebP and Opus decoders that pictures, sounds and grounds need;
 //! without it, `Kafra::read` gives back only raw files and altitudes, and `Kafra::read_stored` any entry's data. `store`
 //! brings the GRF reader, `store::store` and `verify`; `cli` the `kafra` tool.
 

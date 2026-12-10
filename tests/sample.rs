@@ -62,8 +62,8 @@ fn every_file_comes_back() {
 #[test]
 fn gives_back_the_stored_data() {
     let kafra = sample();
-    let avif = kafra.read_stored("data/texture/sample/plain.png").unwrap();
-    assert_eq!(&avif[4..8], b"ftyp");
+    let webp = kafra.read_stored("data/texture/sample/plain.png").unwrap();
+    assert_eq!((&webp[..4], &webp[8..12]), (&b"RIFF"[..], &b"WEBP"[..]));
     let opus = kafra.read_stored("data/wav/sample.wav").unwrap();
     assert_eq!(&opus[..4], b"OggS");
     let wav = kafra.read("data/wav/sample.wav").unwrap();

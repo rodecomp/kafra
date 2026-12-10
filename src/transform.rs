@@ -1,7 +1,7 @@
 //! The transforms: how `store` re-encodes a file into an entry's data, and how a reader gives the entry back as
-//! the file. Pictures are AVIF, their colour keys kept exact in a lossless alpha plane; sounds are Opus; a map's
-//! ground is its geometry in columns plus its lightmaps as one AVIF laid out like the map; its altitudes are the cell
-//! types and what the ground's heights don't predict. FORMAT.md has each one's layout.
+//! the file. Pictures are lossy WebP, their colour keys kept exact in a lossless alpha plane; sounds are Opus; a
+//! map's ground is its geometry in columns plus its lightmaps as one WebP laid out like the map; its
+//! altitudes are the cell types and what the ground's heights don't predict. FORMAT.md has each one's layout.
 
 // Grounds are split into columns (`store`) and rebuilt from them (`rebuild`) with the same parts: with only the
 // rebuilding half, some go unused.
@@ -20,7 +20,7 @@ use crate::format::{Cursor, le32};
 
 /// How an entry's data becomes the file.
 pub const RAW: u8 = 0;
-/// An AVIF; the flags say what format to give it back in and how its alpha is used.
+/// A WebP; the flags say what format to give it back in and how its alpha is used.
 pub const IMAGE: u8 = 1;
 /// An Ogg Opus stream, given back as a 16-bit WAV.
 pub const SOUND: u8 = 2;
@@ -46,18 +46,18 @@ pub const JPG: u8 = 2;
 pub const PNG: u8 = 3;
 /// Its colour keys are in the alpha: under 64 magenta (#FF00FF), under 192 black.
 pub const KEYED: u8 = 4;
-/// The source had an alpha channel, which the AVIF's alpha is.
+/// The source had an alpha channel, which the WebP's alpha is.
 pub const ALPHA: u8 = 8;
 
 /// A file from an entry's data, its transform and flags; an `ALTITUDE` also needs its GND's `GROUND` entry.
-/// Without the `rebuild` feature, only `RAW` and `ALTITUDE` entries rebuild: the rest need the AVIF and Opus decoders.
+/// Without the `rebuild` feature, only `RAW` and `ALTITUDE` entries rebuild: the rest need the WebP and Opus decoders.
 #[cfg_attr(not(feature = "rebuild"), allow(unused_variables))]
 pub fn rebuild(transform: u8, flags: u8, data: &[u8], ground: Option<&[u8]>) -> Result<Vec<u8>> {
     match transform {
         RAW => Ok(data.to_vec()),
         ALTITUDE => rebuild_altitude(data, ground.ok_or_else(|| corrupt("an altitude without its ground"))?),
         #[cfg(feature = "rebuild")]
-        IMAGE => image(data, flags),
+        IMAGE => image(decode_webp(data)?, flags),
         #[cfg(feature = "rebuild")]
         SOUND => sound(data),
         #[cfg(feature = "rebuild")]
@@ -93,11 +93,10 @@ pub fn key_alpha(image: &mut RgbaImage, black: bool) -> bool {
     keyed
 }
 
-/// An `IMAGE` entry back in its source's format: a BMP (also for a JPG, which the loaders read by its content), a
-/// TGA or a PNG.
+/// An `IMAGE` entry's decoded RGBA back in its source's format: a BMP (also for a JPG, which the loaders read
+/// by its content), a TGA or a PNG.
 #[cfg(feature = "rebuild")]
-fn image(avif: &[u8], flags: u8) -> Result<Vec<u8>> {
-    let (width, height, mut pixels) = decode_avif(avif)?;
+fn image((width, height, mut pixels): (u32, u32, Vec<u8>), flags: u8) -> Result<Vec<u8>> {
     let alpha = flags & ALPHA != 0;
     if !alpha {
         let keyed = flags & KEYED != 0;
@@ -126,15 +125,11 @@ fn image(avif: &[u8], flags: u8) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// An AVIF as RGBA: (width, height, pixels). On one thread: rav1d's own threads stall on some pictures, and the
-/// pictures here are small enough not to need them.
+/// A WebP as RGBA: (width, height, pixels).
 #[cfg(feature = "rebuild")]
-fn decode_avif(avif: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
-    use zenpixels_convert::ext::PixelBufferConvertTypedExt;
-    let config = zenavif::DecoderConfig::new().threads(1);
-    let decoded = zenavif::decode_with(avif, &config, &zenavif::Unstoppable).map_err(|error| Error::Decode(format!("AVIF: {error}")))?;
-    let decoded = decoded.to_rgba8();
-    Ok((decoded.width(), decoded.height(), decoded.copy_to_contiguous_bytes()))
+fn decode_webp(webp: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
+    let decoded = image::load_from_memory_with_format(webp, image::ImageFormat::WebP).map_err(|error| Error::Decode(format!("WebP: {error}")))?;
+    Ok((decoded.width(), decoded.height(), decoded.into_rgba8().into_raw()))
 }
 
 // Sounds --------------------------------------------------------------------------------------------------------------
@@ -316,11 +311,11 @@ pub fn ground(bytes: &[u8]) -> Option<Ground> {
     Some(Ground { columns, atlas })
 }
 
-/// The `GROUND` entry: the columns' length, the columns, and the lightmap atlas's AVIF (empty without lightmaps).
-pub fn ground_entry(columns: &[u8], atlas_avif: &[u8]) -> Vec<u8> {
+/// The `GROUND` entry: the columns' length, the columns, and the lightmap atlas's WebP (empty without lightmaps).
+pub fn ground_entry(columns: &[u8], atlas_webp: &[u8]) -> Vec<u8> {
     let mut entry = (columns.len() as u32).to_le_bytes().to_vec();
     entry.extend(columns);
-    entry.extend(atlas_avif);
+    entry.extend(atlas_webp);
     entry
 }
 
@@ -395,7 +390,7 @@ fn placements(layout: &GroundLayout, cubes: &[Cube], surface_lightmaps: &[u16]) 
 fn rebuild_ground(entry: &[u8]) -> Result<Vec<u8>> {
     let length = le32(entry.get(..4).ok_or_else(|| corrupt("a short ground"))?) as usize;
     let columns = entry.get(4..4 + length).ok_or_else(|| corrupt("a short ground"))?;
-    ground_from_columns(columns, || decode_avif(&entry[4 + length..]))
+    ground_from_columns(columns, || decode_webp(&entry[4 + length..]))
 }
 
 /// A GND from its columns and its lightmap atlas as RGBA (width, height, pixels), which `atlas` decodes if it has

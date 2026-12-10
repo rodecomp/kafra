@@ -1,4 +1,4 @@
-# The .kafra format, version 1
+# The .kafra format, version 2
 
 A `.kafra` holds a GRF's files. Many of them are re-encoded far smaller, and a reader gives each one back in its
 original format. Numbers are little-endian.
@@ -16,7 +16,7 @@ index      zstd-compressed, at the end
 | Offset | Size | What |
 |---|---|---|
 | 0 | 5 | `KAFRA` |
-| 5 | 1 | the version: 1 |
+| 5 | 1 | the version: 2 |
 | 6 | 8 | u64: where the index starts |
 | 14 | 4 | u32: the index's size, compressed |
 | 18 | 4 | u32: the index's size |
@@ -55,9 +55,9 @@ reads as `\`.
 | Number | Name | The data | The file |
 |---|---|---|---|
 | 0 | raw | the file | itself |
-| 1 | image | an AVIF | a BMP, TGA or PNG |
+| 1 | image | a lossy WebP | a BMP, TGA or PNG |
 | 2 | sound | an Ogg Opus stream | a 16-bit PCM WAV |
-| 3 | ground | columns and an AVIF lightmap atlas | the GND |
+| 3 | ground | columns and a WebP lightmap atlas | the GND |
 | 4 | altitude | cell types and height errors | the GAT |
 | 5 | sealed | a GRF entry's data as the GRF held it | only the client opens it |
 | 6 | auxiliary | the GRF's auxiliary block | the sealed entries' keys, for the client |
@@ -72,7 +72,7 @@ second byte, and so on. zstd compresses numbers far better that way.
 The flags' low two bits give the source format: 0 BMP, 1 TGA, 2 JPG, 3 PNG. Bit 2 (`KEYED`) means the picture had
 colour keys. Bit 3 (`ALPHA`) means it had an alpha channel.
 
-To rebuild one, decode the AVIF to RGBA, then:
+To rebuild one, decode the WebP to RGBA, then:
 
 - **With `ALPHA`:** keep the alpha.
 - **Otherwise:** drop the alpha. With `KEYED`, first colour every pixel whose alpha is under 64 `#FF00FF` (magenta),
@@ -93,7 +93,7 @@ pre-skip and end trim applied, and a 44-byte header.
 ```
 u32   columns length
 ...   columns
-...   lightmap atlas: an AVIF, or nothing if the GND has no lightmaps
+...   lightmap atlas: a WebP, or nothing if the GND has no lightmaps
 ```
 
 The columns are:

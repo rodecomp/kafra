@@ -1,7 +1,7 @@
-//! Storing a GRF into a `.kafra`: every file (but what `Options` leaves out), maps' textures, illustrations and cards
-//! as AVIF at quality 40, effects, minimaps, collection pictures and large UI pictures at 60, sounds as 32 kbit/s mono
-//! Opus, grounds and altitudes as columns, all in zstd chunks but the AVIF and Opus files. Identical files are encoded
-//! and stored once.
+//! Storing a GRF into a `.kafra`: every file (but what `Options` leaves out); maps' textures, effects, illustrations,
+//! cards, minimaps, collection pictures and large UI pictures as WebP at quality 90; sounds as 32 kbit/s mono Opus;
+//! grounds (their lightmaps as WebP) and altitudes as columns; all in zstd chunks but the WebP and Opus files.
+//! Identical files are encoded and stored once.
 
 use std::cmp::Reverse;
 use std::collections::hash_map::DefaultHasher;
@@ -25,8 +25,8 @@ const UI: &str = "data\\texture\\유저인터페이스\\";
 /// A zstd chunk's size before compression: a file read decompresses its whole chunk.
 const CHUNK: usize = 4 << 20;
 const ZSTD_LEVEL: i32 = 19;
-const LIGHTMAP_QUALITY: u8 = 60;
-const LIGHTMAP_YUV: &str = "444";
+/// Pictures' and lightmaps' WebP quality: close to the original even zoomed in.
+const WEBP_QUALITY: u8 = 90;
 
 /// A file as it goes into the `.kafra`.
 #[derive(Clone)]
@@ -78,10 +78,10 @@ pub struct Summary {
 }
 
 /// Stores `grf`'s files into a `.kafra` at `out`, reading every one back and checking it (`verify::compare`) before
-/// it's written: one that doesn't come back right goes in as it was. Says how it goes on stderr. Needs avifenc and
-/// ffmpeg on the PATH.
+/// it's written: one that doesn't come back right goes in as it was. Says how it goes on stderr. Needs cwebp and ffmpeg
+/// on the PATH.
 pub fn store(grf: &Grf, out: &Path, options: &Options) -> io::Result<Summary> {
-    for tool in ["avifenc", "ffmpeg"] {
+    for tool in ["cwebp", "ffmpeg"] {
         if Command::new(tool).arg("-version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_err() {
             return Err(io::Error::new(io::ErrorKind::NotFound, format!("storing needs {tool} on the PATH")));
         }
@@ -161,7 +161,7 @@ pub(crate) fn in_parallel<I: Sync, T: Send>(items: &[I], jobs: usize, work: impl
 
 /// The encodings made so far, by the original's content and what its encoding takes from its path, so that a file
 /// under several paths (many pictures are) is encoded once. None: it's kept as it was.
-type Encodings = Mutex<HashMap<(u64, u64, String, Option<u8>, Option<u8>, bool), Arc<OnceLock<Option<Encoded>>>>>;
+type Encodings = Mutex<HashMap<(u64, u64, String, bool, bool, bool), Arc<OnceLock<Option<Encoded>>>>>;
 
 /// A sealed entry as it goes in: as the GRF holds it, since only the client opens it. Ok(None) if `path` isn't one;
 /// Err if the GRF can't give it back (said on stderr).
@@ -183,9 +183,9 @@ fn store_file(grf: &Grf, path: &str, temp: &Path, encodings: &Encodings) -> Opti
     if !matches!(extension(path), "bmp" | "tga" | "jpg" | "jpeg" | "png" | "wav" | "gnd") {
         return Some(Encoded::raw(bytes));
     }
-    // A picture's encoding takes its format from the extension, its quality (by its size in pixels) and its keying
-    // from the path; a sound's and a ground's take nothing from it.
-    let key = (digest(&bytes, 1), digest(&bytes, 2), extension(path).to_owned(), quality(path, 0), quality(path, u32::MAX), effect(path));
+    // A picture's encoding takes its format from the extension, whether it's re-encoded (by its size in pixels) and
+    // its keying from the path; a sound's and a ground's take nothing from it.
+    let key = (digest(&bytes, 1), digest(&bytes, 2), extension(path).to_owned(), encoded(path, 0), encoded(path, u32::MAX), effect(path));
     let encoding = encodings.lock().unwrap().entry(key).or_default().clone();
     let encoded = encoding.get_or_init(|| encode(path, &bytes, temp)).clone();
     Some(encoded.unwrap_or_else(|| Encoded::raw(bytes)))
@@ -241,25 +241,19 @@ fn check(path: &str, original: &[u8], encoded: &mut Encoded, ground: Option<&[u8
     verify::compare(path, encoded.transform, original, &rebuilt).map(|_| ())
 }
 
-/// The quality a picture is encoded at, or None to keep it as it is: buttons (which a client may redraw from their
-/// bitmaps), item icons and small UI pictures stay.
-fn quality(path: &str, pixels: u32) -> Option<u8> {
+/// Whether a picture is re-encoded, or kept as it is: buttons (which a client may redraw from their bitmaps), item
+/// icons and small UI pictures stay.
+fn encoded(path: &str, pixels: u32) -> bool {
     if let Some(rest) = path.strip_prefix(UI) {
         let name = rest.rsplit('\\').next().unwrap();
-        return if name.starts_with("btn_") || name.starts_with("esc_") || rest.starts_with("item\\") {
-            None
-        } else if rest.starts_with("illust\\") || rest.starts_with("cardbmp\\") {
-            Some(40)
-        } else if rest.starts_with("map\\") || rest.starts_with("collection\\") || pixels >= 65536 {
-            Some(60)
-        } else {
-            None
-        };
+        return !(name.starts_with("btn_") || name.starts_with("esc_") || rest.starts_with("item\\"))
+            && (rest.starts_with("illust\\")
+                || rest.starts_with("cardbmp\\")
+                || rest.starts_with("map\\")
+                || rest.starts_with("collection\\")
+                || pixels >= 65536);
     }
-    if effect(path) {
-        return Some(60);
-    }
-    path.starts_with("data\\texture\\").then_some(40)
+    effect(path) || path.starts_with("data\\texture\\")
 }
 
 /// Effects' pictures: drawn on black, which the client keys out of the ones without alpha.
@@ -269,7 +263,9 @@ fn effect(path: &str) -> bool {
 
 fn picture(path: &str, bytes: &[u8], temp: &Path) -> Option<Encoded> {
     let image = verify::decode_picture(path, bytes)?;
-    let quality = quality(path, image.width() * image.height())?;
+    if !encoded(path, image.width() * image.height()) {
+        return None;
+    }
     let format = match extension(path) {
         "tga" => kafra::TGA,
         "png" => kafra::PNG,
@@ -285,31 +281,32 @@ fn picture(path: &str, bytes: &[u8], temp: &Path) -> Option<Encoded> {
         format
     };
     // Colour keys are kept exactly: their alpha lossless. A picture without either has no alpha plane.
-    let alpha_quality = if alpha { quality } else { 100 };
     let input = if flags & (kafra::ALPHA | kafra::KEYED) != 0 {
         DynamicImage::ImageRgba8(rgba)
     } else {
         DynamicImage::ImageRgb8(DynamicImage::ImageRgba8(rgba).into_rgb8())
     };
-    let data = avif(&input, quality, alpha_quality, "420", temp)?;
+    let data = webp(&input, alpha, temp)?;
     // Small pictures don't gain from it. The size is the rebuilt one, which `check` sets.
     (data.len() < bytes.len() / 2).then_some(Encoded { transform: kafra::IMAGE, flags, data, size: 0 })
 }
 
-fn avif(image: &DynamicImage, quality: u8, alpha_quality: u8, yuv: &str, temp: &Path) -> Option<Vec<u8>> {
+/// A picture as lossy WebP at `WEBP_QUALITY`. With `lossy_alpha` (a real alpha channel) the alpha is lossy at the same
+/// quality; otherwise it's exact (colour keys, lightmap shadows).
+fn webp(image: &DynamicImage, lossy_alpha: bool, temp: &Path) -> Option<Vec<u8>> {
     std::fs::create_dir_all(temp).ok()?;
-    let (input, output) = (temp.join("in.png"), temp.join("out.avif"));
+    let (input, output) = (temp.join("in.png"), temp.join("out.webp"));
     image.save_with_format(&input, ImageFormat::Png).ok()?;
-    // Without CDEF or the loop filter: the same size and quality on these pictures (they lose under 0.1 dB), and they
-    // decode in half the time.
-    let status = Command::new("avifenc")
-        .args(["-q", &quality.to_string(), "--qalpha", &alpha_quality.to_string(), "-y", yuv, "-s", "6", "-j", "1"])
-        .args(["-a", "enable-cdef=0", "-a", "loopfilter-control=0"])
+    let alpha_quality = if lossy_alpha { WEBP_QUALITY } else { 100 };
+    let status = Command::new("cwebp")
+        .args(["-quiet", "-q", &WEBP_QUALITY.to_string(), "-alpha_q", &alpha_quality.to_string(), "-m", "6", "-sharp_yuv"])
+        .args(["-exact", "-alpha_filter", "best"])
         .arg(&input)
+        .arg("-o")
         .arg(&output)
         .stdout(std::process::Stdio::null())
         .status()
-        .expect("avifenc");
+        .expect("cwebp");
     status.success().then(|| std::fs::read(&output).ok()).flatten()
 }
 
@@ -329,11 +326,11 @@ fn sound(bytes: &[u8], temp: &Path) -> Option<Encoded> {
     (data.len() < bytes.len()).then_some(Encoded { transform: kafra::SOUND, flags: 0, data, size: 0 })
 }
 
-/// A GND as columns and its lightmaps as an AVIF at quality 60: shadows in the alpha, at the same quality.
+/// A GND as columns and its lightmaps as one WebP: colours at `WEBP_QUALITY`, shadows (the alpha) exact.
 fn ground(bytes: &[u8], temp: &Path) -> Option<Encoded> {
     let ground = kafra::ground(bytes)?;
     let atlas = match ground.atlas {
-        Some(atlas) => avif(&DynamicImage::ImageRgba8(atlas), LIGHTMAP_QUALITY, LIGHTMAP_QUALITY, LIGHTMAP_YUV, temp)?,
+        Some(atlas) => webp(&DynamicImage::ImageRgba8(atlas), false, temp)?,
         None => Vec::new(),
     };
     Some(Encoded { transform: kafra::GROUND, flags: 0, data: kafra::ground_entry(&ground.columns, &atlas), size: bytes.len() as u32 })
