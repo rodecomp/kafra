@@ -43,9 +43,9 @@ impl Encoded {
         Self { transform: kafra::RAW, flags: 0, size: data.len() as u32, data }
     }
 
-    /// Already compressed, so stored as it is.
+    /// Already compressed or encrypted, so stored as it is.
     fn stored(&self) -> bool {
-        matches!(self.transform, kafra::IMAGE | kafra::SOUND)
+        matches!(self.transform, kafra::IMAGE | kafra::SOUND | kafra::SEALED)
     }
 }
 
@@ -112,9 +112,13 @@ pub fn store(grf: &Grf, out: &Path, options: &Options) -> io::Result<Summary> {
     drop(grounds);
     encoded.extend(stored_altitudes);
     std::fs::remove_dir_all(&temp).ok();
-    // Files the GRF can't give back stay out.
-    let (paths, encoded): (Vec<String>, Vec<Encoded>) =
+    // Files the GRF can't give back stay out, said why by `read`.
+    let (mut paths, mut encoded): (Vec<String>, Vec<Encoded>) =
         others.into_iter().chain(altitudes).zip(encoded).filter_map(|(path, encoded)| Some((path, encoded?))).unzip();
+    if !grf.auxiliary().is_empty() {
+        paths.push(kafra::AUXILIARY_PATH.to_owned());
+        encoded.push(Encoded { transform: kafra::AUXILIARY, flags: 0, data: grf.auxiliary().to_vec(), size: grf.auxiliary().len() as u32 });
+    }
 
     write(out, &paths, encoded, jobs)
 }
@@ -160,6 +164,15 @@ pub(crate) fn in_parallel<I: Sync, T: Send>(items: &[I], jobs: usize, work: impl
 type Encodings = Mutex<HashMap<(u64, u64, String, Option<u8>, Option<u8>, bool), Arc<OnceLock<Option<Encoded>>>>>;
 
 fn store_file(grf: &Grf, path: &str, temp: &Path, encodings: &Encodings) -> Option<Encoded> {
+    // A sealed entry goes in as the GRF holds it: only the client opens it.
+    match grf.sealed(path) {
+        Ok(Some(sealed)) => return Some(Encoded { transform: kafra::SEALED, flags: sealed.flags, data: sealed.data, size: sealed.size }),
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("{path}: {error}; left out");
+            return None;
+        }
+    }
     let bytes = read(grf, path)?;
     if !matches!(extension(path), "bmp" | "tga" | "jpg" | "jpeg" | "png" | "wav" | "gnd") {
         return Some(Encoded::raw(bytes));
@@ -371,7 +384,7 @@ fn write(out: &Path, paths: &[String], encoded: Vec<Encoded>, jobs: usize) -> io
         for &index in members {
             placed.insert(index, (chunk, offset));
             offset += encoded[index].data.len() as u32;
-            let transform = ["raw", "image", "sound", "ground", "altitude"][encoded[index].transform as usize];
+            let transform = ["raw", "image", "sound", "ground", "altitude", "sealed", "auxiliary"][encoded[index].transform as usize];
             let weight = weights.entry(format!("{transform} {}", kind(index))).or_default();
             weight.0 += 1;
             weight.1 += encoded[index].data.len() as f64 * ratio;

@@ -28,6 +28,13 @@ pub const SOUND: u8 = 2;
 pub const GROUND: u8 = 3;
 /// A GAT: `altitude`'s cell types and height errors against its GND.
 pub const ALTITUDE: u8 = 4;
+/// A GRF entry only the client opens (its flags 0x80): its data as the GRF held it, the flags the GRF's. It doesn't
+/// rebuild; `Kafra::read_stored` gives the data back for the client to open.
+pub const SEALED: u8 = 5;
+/// The GRF's auxiliary block, which holds the sealed entries' keys, at `AUXILIARY_PATH`. It doesn't rebuild either.
+pub const AUXILIARY: u8 = 6;
+/// Where the auxiliary block is: no client path starts with `kafra\`.
+pub const AUXILIARY_PATH: &str = "kafra\\grf.auxiliary";
 
 /// An image's source format, in the flags' low bits.
 pub const BMP: u8 = 0;
@@ -57,6 +64,8 @@ pub fn rebuild(transform: u8, flags: u8, data: &[u8], ground: Option<&[u8]>) -> 
         GROUND => rebuild_ground(data),
         #[cfg(not(feature = "rebuild"))]
         IMAGE | SOUND | GROUND => Err(Error::Unsupported("this transform needs the `rebuild` feature")),
+        SEALED => Err(Error::Unsupported("a sealed entry: only the client opens it")),
+        AUXILIARY => Err(Error::Unsupported("the GRF's auxiliary block, which only the client reads")),
         _ => Err(Error::UnknownTransform(transform)),
     }
 }

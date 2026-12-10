@@ -14,8 +14,13 @@ use flate2::read::ZlibDecoder;
 use crate::format::normalize;
 
 const HEADER_SIZE: u64 = 46;
-/// Entries without this flag are directories.
+/// The entry's data is zlib-compressed. Without it (and without `FLAG_SEALED`) the data is the file as it is.
 const FLAG_FILE: u8 = 0x01;
+/// The newer clients' own encryption: the data is a header and an encrypted body whose keys the client gets from the
+/// login server (`auxiliary`). Only the client opens it.
+const FLAG_SEALED: u8 = 0x80;
+/// The flags of a directory's entry.
+const FLAG_DIRECTORY: u8 = 0x02;
 
 /// The entry that tools encrypting an archive's file data add to it.
 const ENCRYPTED_MARK: &str = "__encryption.info";
@@ -28,10 +33,22 @@ struct Entry {
     offset: u64,
 }
 
+/// An entry only the client opens (`FLAG_SEALED`): its data as the GRF holds it.
+pub struct Sealed {
+    /// The entry's flags in the GRF.
+    pub flags: u8,
+    /// The data, `aligned size` bytes.
+    pub data: Vec<u8>,
+    /// The size of the file the client gets from it.
+    pub size: u32,
+}
+
 /// An open GRF. Safe to share between threads: reads take `&self`.
 pub struct Grf {
     file: Mutex<File>,
     entries: HashMap<String, Entry>,
+    auxiliary: Vec<u8>,
+    directories: usize,
 }
 
 impl Grf {
@@ -49,8 +66,8 @@ impl Grf {
         }
     }
 
-    /// Opens a GRF and reads its file table. Fails on versions other than 0x200 and 0x300, and on archives whose file
-    /// data a third-party tool encrypted.
+    /// Opens a GRF and reads its file table, and a 0x300 archive's auxiliary block. Fails on versions other than 0x200
+    /// and 0x300, and on archives whose file data a third-party tool encrypted.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let mut file = File::open(path)?;
         let mut header = [0u8; HEADER_SIZE as usize];
@@ -66,7 +83,11 @@ impl Grf {
             _ => return Err(invalid("only GRF versions 0x200 and 0x300 are supported")),
         };
 
-        file.seek(SeekFrom::Start(HEADER_SIZE + table_offset + table_pad))?;
+        file.seek(SeekFrom::Start(HEADER_SIZE + table_offset))?;
+        let mut auxiliary_size = [0u8; 4];
+        if version == 0x300 {
+            file.read_exact(&mut auxiliary_size)?;
+        }
         let mut sizes = [0u8; 8];
         file.read_exact(&mut sizes)?;
         let mut compressed_table = vec![0; le32(&sizes) as usize];
@@ -75,6 +96,7 @@ impl Grf {
         ZlibDecoder::new(&compressed_table[..]).read_to_end(&mut table)?;
 
         let mut entries = HashMap::new();
+        let mut directories = 0;
         let mut rest = &table[..];
         while let Some(name_end) = rest.iter().position(|&byte| byte == 0) {
             let fields = rest.get(name_end + 1..name_end + 1 + entry_size).ok_or_else(|| invalid("truncated file table"))?;
@@ -85,7 +107,9 @@ impl Grf {
                 flags: fields[12],
                 offset: if version == 0x300 { u64::from_le_bytes(fields[13..21].try_into().unwrap()) } else { u64::from(le32(&fields[13..])) },
             };
-            if entry.flags & FLAG_FILE != 0 {
+            if entry.flags == FLAG_DIRECTORY {
+                directories += 1;
+            } else {
                 let (name, _) = encoding_rs::EUC_KR.decode_without_bom_handling(&rest[..name_end]);
                 entries.insert(normalize(&name), entry);
             }
@@ -94,7 +118,11 @@ impl Grf {
         if entries.contains_key(ENCRYPTED_MARK) {
             return Err(invalid("its file data is encrypted"));
         }
-        Ok(Self { file: Mutex::new(file), entries })
+        // The auxiliary block follows the table (0x300).
+        let mut auxiliary = vec![0; le32(&auxiliary_size) as usize];
+        file.seek(SeekFrom::Start(HEADER_SIZE + table_offset + table_pad + 8 + u64::from(le32(&sizes))))?;
+        file.read_exact(&mut auxiliary)?;
+        Ok(Self { file: Mutex::new(file), entries, auxiliary, directories })
     }
 
     /// Every file's path, lowercase with backslashes.
@@ -102,17 +130,45 @@ impl Grf {
         self.entries.keys().map(String::as_str)
     }
 
-    /// Reads a file by its client path, e.g. `data\texture\...`; case and slash direction don't matter.
+    /// How many directory entries the table has (left out of `paths`).
+    pub fn directories(&self) -> usize {
+        self.directories
+    }
+
+    /// The 0x300 auxiliary block, which holds the sealed entries' keys (encrypted for the login server's reply), or
+    /// nothing.
+    pub fn auxiliary(&self) -> &[u8] {
+        &self.auxiliary
+    }
+
+    /// A sealed entry's data as the GRF holds it, or None if `path` isn't one.
+    pub fn sealed(&self, path: &str) -> io::Result<Option<Sealed>> {
+        let Some(entry) = self.entries.get(&normalize(path)).filter(|entry| entry.flags & FLAG_SEALED != 0) else { return Ok(None) };
+        Ok(Some(Sealed { flags: entry.flags, data: self.data(entry)?, size: entry.size }))
+    }
+
+    /// Reads a file by its client path, e.g. `data\texture\...`; case and slash direction don't matter. A sealed entry
+    /// is an error: only the client opens it (`sealed`).
     pub fn read(&self, path: &str) -> io::Result<Vec<u8>> {
         let entry = self.entries.get(&normalize(path)).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, path.to_owned()))?;
-        let mut data = vec![0; entry.aligned_size as usize];
-        {
-            let mut file = self.file.lock().unwrap();
-            file.seek(SeekFrom::Start(HEADER_SIZE + entry.offset))?;
-            file.read_exact(&mut data)?;
+        if entry.flags & FLAG_SEALED != 0 {
+            return Err(invalid("sealed: only the client opens it"));
         }
+        let mut data = self.data(entry)?;
         mixcrypt::decrypt(entry.flags, entry.compressed_size, &mut data);
+        if entry.flags & FLAG_FILE == 0 {
+            data.truncate(entry.size as usize);
+            return if data.len() == entry.size as usize { Ok(data) } else { Err(invalid("a file shorter than its size")) };
+        }
         inflate(&data, entry.size)
+    }
+
+    fn data(&self, entry: &Entry) -> io::Result<Vec<u8>> {
+        let mut data = vec![0; entry.aligned_size as usize];
+        let mut file = self.file.lock().unwrap();
+        file.seek(SeekFrom::Start(HEADER_SIZE + entry.offset))?;
+        file.read_exact(&mut data)?;
+        Ok(data)
     }
 }
 
@@ -194,6 +250,21 @@ mod tests {
         assert_eq!(encrypted.len(), 34_672);
 
         assert!(grf.read("data\\does\\not\\exist.bmp").is_err());
+    }
+
+    /// Needs the official data.grf. Flags 0x80: kept sealed, with the auxiliary block; flags 0: the file as it is.
+    #[test]
+    fn keeps_sealed_entries_and_reads_uncompressed_files() {
+        let Some(grf) = super::Grf::for_tests() else { return };
+
+        let sealed = grf.sealed("data\\itemmoveinfov5.txt").unwrap().expect("a sealed entry");
+        assert_eq!(sealed.flags, super::FLAG_SEALED);
+        assert!(grf.read("data\\itemmoveinfov5.txt").is_err());
+        assert!(!grf.auxiliary().is_empty());
+        assert!(grf.sealed("data/texture/유저인터페이스/login_interface/bg_login.tga").unwrap().is_none());
+
+        let png = grf.read("data\\texture\\유저인터페이스\\illust\\ragfes_stamp00.png").unwrap();
+        assert_eq!((&png[..4], png.len()), (&b"\x89PNG"[..], 67_774));
     }
 
     fn read_back(test: &str, version: u32, files: &[(&str, &[u8])]) -> super::Grf {

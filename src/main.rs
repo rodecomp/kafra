@@ -201,6 +201,8 @@ fn stored_extension(transform: Transform) -> &'static str {
         Transform::Image => ".avif",
         Transform::Sound => ".opus",
         Transform::Ground | Transform::Altitude => ".columns",
+        Transform::Sealed => ".sealed",
+        Transform::Auxiliary => "",
         Transform::Unknown(_) => ".stored",
     }
 }

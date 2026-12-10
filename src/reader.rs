@@ -26,6 +26,10 @@ pub enum Transform {
     Ground,
     /// A map's GAT, told against its GND.
     Altitude,
+    /// A GRF entry only the client opens, kept as the GRF held it.
+    Sealed,
+    /// The GRF's auxiliary block (the sealed entries' keys).
+    Auxiliary,
     /// One this reader doesn't know: a newer writer's.
     Unknown(u8),
 }
@@ -38,6 +42,8 @@ impl Transform {
             transform::SOUND => Self::Sound,
             transform::GROUND => Self::Ground,
             transform::ALTITUDE => Self::Altitude,
+            transform::SEALED => Self::Sealed,
+            transform::AUXILIARY => Self::Auxiliary,
             other => Self::Unknown(other),
         }
     }
@@ -50,6 +56,8 @@ impl Transform {
             Self::Sound => transform::SOUND,
             Self::Ground => transform::GROUND,
             Self::Altitude => transform::ALTITUDE,
+            Self::Sealed => transform::SEALED,
+            Self::Auxiliary => transform::AUXILIARY,
             Self::Unknown(byte) => byte,
         }
     }
@@ -62,6 +70,8 @@ impl Transform {
             Self::Sound => "sound",
             Self::Ground => "ground",
             Self::Altitude => "altitude",
+            Self::Sealed => "sealed",
+            Self::Auxiliary => "auxiliary",
             Self::Unknown(_) => "unknown",
         }
     }
@@ -72,6 +82,8 @@ impl Transform {
 pub struct EntryInfo {
     /// How its data becomes the file.
     pub transform: Transform,
+    /// The transform's flags; a sealed entry's are its flags in the GRF.
+    pub flags: u8,
     /// Its data's size in the `.kafra`, before any chunk compression.
     pub stored_size: u32,
     /// The size of the file it rebuilds.
@@ -198,9 +210,18 @@ impl Kafra {
         Ok(file)
     }
 
-    /// A file's data as stored, its transform not undone: an AVIF, an Ogg Opus stream, a ground's columns...
+    /// A file's data as stored, its transform not undone: an AVIF, an Ogg Opus stream, a ground's columns, a sealed
+    /// entry's GRF data...
     pub fn read_stored(&self, path: &str) -> Result<Vec<u8>> {
         self.data(self.find(path)?)
+    }
+
+    /// The GRF's auxiliary block (the sealed entries' keys), if the GRF had one.
+    pub fn auxiliary(&self) -> Result<Option<Vec<u8>>> {
+        match self.entries.get(transform::AUXILIARY_PATH) {
+            Some(entry) if entry.transform == transform::AUXILIARY => self.data(*entry).map(Some),
+            _ => Ok(None),
+        }
     }
 
     fn find(&self, path: &str) -> Result<Entry> {
@@ -242,7 +263,7 @@ impl Kafra {
 }
 
 fn info(entry: &Entry) -> EntryInfo {
-    EntryInfo { transform: Transform::from_byte(entry.transform), stored_size: entry.length, size: entry.size }
+    EntryInfo { transform: Transform::from_byte(entry.transform), flags: entry.flags, stored_size: entry.length, size: entry.size }
 }
 
 /// zstd data that must come to `size` bytes; it stops reading past them.

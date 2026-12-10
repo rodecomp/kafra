@@ -59,6 +59,8 @@ reads as `\`.
 | 2 | sound | an Ogg Opus stream | a 16-bit PCM WAV |
 | 3 | ground | columns and an AVIF lightmap atlas | the GND |
 | 4 | altitude | cell types and height errors | the GAT |
+| 5 | sealed | a GRF entry's data as the GRF held it | only the client opens it |
+| 6 | auxiliary | the GRF's auxiliary block | the sealed entries' keys, for the client |
 
 A reader that meets a transform it doesn't know reports it when the file is read, not when the `.kafra` is opened.
 
@@ -148,12 +150,28 @@ the four corners are at(*u*, *v*), at(*u* + ½, *v*), at(*u*, *v* + ½) and at(*
 
 `kafra store` only uses this when every height comes back within half a hundredth. Otherwise the GAT goes in raw.
 
+### 5: sealed
+
+Newer GRFs (0x300) hold some entries that only the client opens: flag 0x80 in the GRF's table. Their data is a header
+and a body encrypted with keys the client gets only once the login server has answered, from the GRF's auxiliary
+block. So no tool can rebuild them: `kafra store` keeps their data exactly as the GRF held it (its *aligned* size), in
+a stored chunk. The entry's flags are its flags in the GRF and its size the GRF's size of the file. A reader gives the
+data back as stored (`read_stored`) for the client to open.
+
+### 6: auxiliary
+
+The GRF's auxiliary block (the 0x300 table's first word gives its size; it follows the compressed table), as it is,
+under the path `kafra\grf.auxiliary`, which no client path uses. A `.kafra` has one only if its GRF had sealed entries'
+keys. The client reads it as it reads a GRF's.
+
 ## What comes back exactly
 
 | Transform | What a reader gets |
 |---|---|
 | raw | the file, byte for byte |
 | altitude | the same size and cell types; heights within 0.0051 |
+| sealed | the GRF's data, byte for byte, for the client to open |
+| auxiliary | the GRF's block, byte for byte |
 | ground | byte for byte, except the lightmaps, which are lossy |
 | image | the same size in pixels and alpha, colour keys exact; the colours are lossy |
 | sound | a WAV the same length (to a tenth of a second); the samples are lossy |
