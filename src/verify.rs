@@ -54,12 +54,18 @@ pub fn verify(kafra: &Kafra, grf: &Grf, prefix: Option<&str>, jobs: usize) -> Re
     let results = in_parallel(&paths, jobs.max(1), |&(path, transform), _| {
         // A sealed entry comes back as the GRF holds it; the auxiliary block isn't one of the GRF's files.
         if transform == transform::AUXILIARY {
-            return Some(if kafra.read_stored(path).is_ok_and(|data| data == grf.auxiliary()) { Ok(Match::Exact) } else { Err("the auxiliary block differs".into()) });
+            return Some(if kafra.read_stored(path).is_ok_and(|data| data == grf.auxiliary()) {
+                Ok(Match::Exact)
+            } else {
+                Err("the auxiliary block differs".into())
+            });
         }
         if transform == transform::SEALED {
             let Ok(Some(original)) = grf.sealed(path) else { return None };
             return Some(match kafra.read_stored(path) {
-                Ok(stored) if stored == original.data && kafra.entry(path).is_some_and(|info| info.flags == original.flags && info.size == original.size) => Ok(Match::Exact),
+                Ok(stored) if stored == original.data && kafra.entry(path).is_some_and(|info| info.flags == original.flags && info.size == original.size) => {
+                    Ok(Match::Exact)
+                }
                 Ok(_) => Err("its sealed data differs".into()),
                 Err(error) => Err(error.to_string()),
             });
