@@ -1,5 +1,5 @@
 //! Makes the sample the tests read: `sample.grf`, of files made here (no game data), and `sample.kafra` made from
-//! it, one file or more of every transform. Needs cwebp and ffmpeg on the PATH.
+//! it, one file or more of every transform. Needs cjxl and ffmpeg on the PATH.
 //! `cargo run --release --example make_sample [-- <folder>]` (tests/fixtures by default)
 
 use std::path::Path;

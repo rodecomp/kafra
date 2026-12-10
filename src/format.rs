@@ -5,7 +5,7 @@ use crate::error::{Result, corrupt};
 /// The magic, then the version.
 pub const MAGIC: &[u8; 5] = b"KAFRA";
 /// The format version this crate reads and writes.
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
 /// The magic and version, the index's u64 offset, u32 stored size and u32 size.
 pub const HEADER_SIZE: u64 = 22;
 

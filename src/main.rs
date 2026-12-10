@@ -15,7 +15,7 @@ const USAGE: &str = "usage:
   kafra verify <file.kafra> <data.grf> [<path prefix>] [--jobs <n>]
 
 Paths take either slash, in any case. `--only` and `--exclude` repeat; `--exclude .bik` leaves out an extension.
-`extract --stored` writes the entries' data as stored (.webp, .opus...) instead of the original files.";
+`extract --stored` writes the entries' data as stored (.jxl, .opus...) instead of the original files.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -198,7 +198,7 @@ fn safe_path(folder: &Path, path: &str) -> Option<PathBuf> {
 fn stored_extension(transform: Transform) -> &'static str {
     match transform {
         Transform::Raw => "",
-        Transform::Image => ".webp",
+        Transform::Image => ".jxl",
         Transform::Sound => ".opus",
         Transform::Ground | Transform::Altitude => ".columns",
         Transform::Sealed => ".sealed",

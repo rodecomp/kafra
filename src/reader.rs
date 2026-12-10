@@ -18,11 +18,11 @@ const CACHED_CHUNKS: usize = 8;
 pub enum Transform {
     /// Kept as it was.
     Raw,
-    /// A picture (BMP, TGA, JPG or PNG) stored as lossy WebP.
+    /// A picture (BMP, TGA, JPG or PNG) stored as lossy JPEG XL.
     Image,
     /// A WAV stored as Opus.
     Sound,
-    /// A map's GND, its lightmaps as WebP.
+    /// A map's GND, its lightmaps as JPEG XL.
     Ground,
     /// A map's GAT, told against its GND.
     Altitude,
@@ -210,7 +210,7 @@ impl Kafra {
         Ok(file)
     }
 
-    /// A file's data as stored, its transform not undone: a WebP, an Ogg Opus stream, a ground's columns, a sealed
+    /// A file's data as stored, its transform not undone: a JPEG XL, an Ogg Opus stream, a ground's columns, a sealed
     /// entry's GRF data...
     pub fn read_stored(&self, path: &str) -> Result<Vec<u8>> {
         self.data(self.find(path)?)
@@ -329,8 +329,8 @@ mod tests {
         assert!(matches!(open(b"Master of Magic\0 and the rest of a GRF"), Err(Error::BadMagic)));
         assert!(matches!(open(b"KAF"), Err(Error::BadMagic)));
         let mut newer = small();
-        newer[5] = 3;
-        assert!(matches!(open(&newer), Err(Error::UnsupportedVersion(3))));
+        newer[5] = 4;
+        assert!(matches!(open(&newer), Err(Error::UnsupportedVersion(4))));
     }
 
     /// Cut anywhere, a `.kafra` gives an error: never a panic, nor a file.

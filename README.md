@@ -8,7 +8,7 @@ KAFRA converts a Ragnarok Online `data.grf` into a `.kafra` archive. The archive
 sounds and map data are re-encoded in modern formats that take far less space. A reader gets every file back in its
 original format, so existing loaders don't need to change.
 
-- **Smaller assets.** Pictures are stored as lossy WebP and sounds as Opus. Map grounds (`.gnd`) and altitudes (`.gat`) are
+- **Smaller assets.** Pictures are stored as lossy JPEG XL and sounds as Opus. Map grounds (`.gnd`) and altitudes (`.gat`) are
   split into columns that compress well. Everything else goes into zstd chunks. Identical files are stored once.
 - **Checked before writing.** `kafra store` reads back every file it re-encodes and compares it with the original. Any
   file that doesn't come back within its transform's limits is stored unchanged.
@@ -54,7 +54,7 @@ Creating a `.kafra` with `kafra store` also needs these tools on your `PATH`:
 
 | Tool | Used for |
 |---|---|
-| [`cwebp`](https://developers.google.com/speed/webp/download) (libwebp) | encoding pictures and ground lightmaps |
+| [`cjxl`](https://github.com/libjxl/libjxl/releases) (libjxl) | encoding pictures and ground lightmaps |
 | [`ffmpeg`](https://ffmpeg.org/) | encoding sounds as Opus |
 
 The other commands need neither tool.
@@ -74,7 +74,7 @@ kafra verify  <file.kafra> <data.grf> [<prefix>] [--jobs <n>]
 | `store` | Creates a `.kafra` from a GRF. Every file is included by default. `--only` keeps only the files under the given path prefixes, and `--exclude` leaves out a path prefix or a file extension. Both options can be repeated. |
 | `info` | Shows the format version, the file and chunk counts, and sizes by transform and by extension. |
 | `list` | Lists each entry with its transform, its stored size and its original size. |
-| `extract` | Writes the files to a folder in their original formats. With `--stored`, it writes the encoded data instead (`.webp`, `.opus`, …). Paths that would land outside the folder are refused. |
+| `extract` | Writes the files to a folder in their original formats. With `--stored`, it writes the encoded data instead (`.jxl`, `.opus`, …). Paths that would land outside the folder are refused. |
 | `verify` | Rebuilds every file and compares it with the copy in the GRF. Exits with status 1 if any file fails. |
 
 Paths can use either slash, and ASCII case doesn't matter, as in a GRF. `--jobs` defaults to the number of available
@@ -190,7 +190,7 @@ kafra.read_stored("data/prontera.gnd")?;  // the encoded data, without undoing t
 
 | Feature | Default | Provides |
 |---|---|---|
-| `rebuild` | yes | The WebP and Opus decoders needed to rebuild pictures, sounds and grounds. Without it, `read` rebuilds only raw files and altitudes and returns `Error::Unsupported` for the rest. `read_stored` still works for every entry. |
+| `rebuild` | yes | The JPEG XL and Opus decoders needed to rebuild pictures, sounds and grounds. Without it, `read` rebuilds only raw files and altitudes and returns `Error::Unsupported` for the rest. `read_stored` still works for every entry. |
 | `store` | yes | The GRF reader, `store::store` and `verify::verify`. Implies `rebuild`. |
 | `cli` | yes | The `kafra` binary. Implies `store`. |
 
@@ -211,7 +211,7 @@ cargo test --release
 
 The tests need no game data and no external tools. They read `tests/fixtures/sample.grf` and
 `tests/fixtures/sample.kafra`, a small synthetic archive with at least one file for every transform. To regenerate them
-(this needs `cwebp` and `ffmpeg`):
+(this needs `cjxl` and `ffmpeg`):
 
 ```sh
 cargo run --release --example make_sample

@@ -14,7 +14,7 @@ pub enum Error {
     UnsupportedVersion(u8),
     /// The file is damaged: something in it doesn't add up.
     Corrupt(String),
-    /// An entry's WebP or Opus data doesn't decode.
+    /// An entry's JPEG XL or Opus data doesn't decode.
     Decode(String),
     /// An entry with a transform this reader doesn't know.
     UnknownTransform(u8),

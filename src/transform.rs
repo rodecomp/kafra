@@ -1,6 +1,6 @@
 //! The transforms: how `store` re-encodes a file into an entry's data, and how a reader gives the entry back as
-//! the file. Pictures are lossy WebP, their colour keys kept exact in a lossless alpha plane; sounds are Opus; a
-//! map's ground is its geometry in columns plus its lightmaps as one WebP laid out like the map; its
+//! the file. Pictures are lossy JPEG XL, their colour keys kept exact in a lossless alpha plane; sounds are Opus; a
+//! map's ground is its geometry in columns plus its lightmaps as one JPEG XL laid out like the map; its
 //! altitudes are the cell types and what the ground's heights don't predict. FORMAT.md has each one's layout.
 
 // Grounds are split into columns (`store`) and rebuilt from them (`rebuild`) with the same parts: with only the
@@ -20,7 +20,7 @@ use crate::format::{Cursor, le32};
 
 /// How an entry's data becomes the file.
 pub const RAW: u8 = 0;
-/// A WebP; the flags say what format to give it back in and how its alpha is used.
+/// A JPEG XL; the flags say what format to give it back in and how its alpha is used.
 pub const IMAGE: u8 = 1;
 /// An Ogg Opus stream, given back as a 16-bit WAV.
 pub const SOUND: u8 = 2;
@@ -46,18 +46,18 @@ pub const JPG: u8 = 2;
 pub const PNG: u8 = 3;
 /// Its colour keys are in the alpha: under 64 magenta (#FF00FF), under 192 black.
 pub const KEYED: u8 = 4;
-/// The source had an alpha channel, which the WebP's alpha is.
+/// The source had an alpha channel, which the JPEG XL's alpha is.
 pub const ALPHA: u8 = 8;
 
 /// A file from an entry's data, its transform and flags; an `ALTITUDE` also needs its GND's `GROUND` entry.
-/// Without the `rebuild` feature, only `RAW` and `ALTITUDE` entries rebuild: the rest need the WebP and Opus decoders.
+/// Without the `rebuild` feature, only `RAW` and `ALTITUDE` entries rebuild: the rest need the JPEG XL and Opus decoders.
 #[cfg_attr(not(feature = "rebuild"), allow(unused_variables))]
 pub fn rebuild(transform: u8, flags: u8, data: &[u8], ground: Option<&[u8]>) -> Result<Vec<u8>> {
     match transform {
         RAW => Ok(data.to_vec()),
         ALTITUDE => rebuild_altitude(data, ground.ok_or_else(|| corrupt("an altitude without its ground"))?),
         #[cfg(feature = "rebuild")]
-        IMAGE => image(decode_webp(data)?, flags),
+        IMAGE => image(decode_jxl(data)?, flags),
         #[cfg(feature = "rebuild")]
         SOUND => sound(data),
         #[cfg(feature = "rebuild")]
@@ -125,11 +125,29 @@ fn image((width, height, mut pixels): (u32, u32, Vec<u8>), flags: u8) -> Result<
     Ok(out)
 }
 
-/// A WebP as RGBA: (width, height, pixels).
+/// A JPEG XL as RGBA: (width, height, pixels), opaque if it has no alpha.
 #[cfg(feature = "rebuild")]
-fn decode_webp(webp: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
-    let decoded = image::load_from_memory_with_format(webp, image::ImageFormat::WebP).map_err(|error| Error::Decode(format!("WebP: {error}")))?;
-    Ok((decoded.width(), decoded.height(), decoded.into_rgba8().into_raw()))
+fn decode_jxl(jxl: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
+    use jxl_oxide::{JxlImage, PixelFormat};
+    let decoding = |error: &dyn std::fmt::Display| Error::Decode(format!("JPEG XL: {error}"));
+    let image = JxlImage::builder().read(jxl).map_err(|e| decoding(&e))?;
+    let frame = image.render_frame(0).map_err(|e| decoding(&e))?;
+    let (width, height) = (image.width(), image.height());
+    let format = image.pixel_format();
+    let samples = frame.image_all_channels();
+    let channels = samples.channels();
+    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+    let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    for texel in samples.buf().chunks_exact(channels) {
+        match format {
+            PixelFormat::Rgb => pixels.extend([byte(texel[0]), byte(texel[1]), byte(texel[2]), 255]),
+            PixelFormat::Rgba => pixels.extend([byte(texel[0]), byte(texel[1]), byte(texel[2]), byte(texel[3])]),
+            PixelFormat::Gray => pixels.extend([byte(texel[0]), byte(texel[0]), byte(texel[0]), 255]),
+            PixelFormat::Graya => pixels.extend([byte(texel[0]), byte(texel[0]), byte(texel[0]), byte(texel[1])]),
+            _ => return Err(Error::Decode("JPEG XL: an unsupported pixel format".into())),
+        }
+    }
+    Ok((width, height, pixels))
 }
 
 // Sounds --------------------------------------------------------------------------------------------------------------
@@ -311,11 +329,11 @@ pub fn ground(bytes: &[u8]) -> Option<Ground> {
     Some(Ground { columns, atlas })
 }
 
-/// The `GROUND` entry: the columns' length, the columns, and the lightmap atlas's WebP (empty without lightmaps).
-pub fn ground_entry(columns: &[u8], atlas_webp: &[u8]) -> Vec<u8> {
+/// The `GROUND` entry: the columns' length, the columns, and the lightmap atlas's JPEG XL (empty without lightmaps).
+pub fn ground_entry(columns: &[u8], atlas_jxl: &[u8]) -> Vec<u8> {
     let mut entry = (columns.len() as u32).to_le_bytes().to_vec();
     entry.extend(columns);
-    entry.extend(atlas_webp);
+    entry.extend(atlas_jxl);
     entry
 }
 
@@ -390,7 +408,7 @@ fn placements(layout: &GroundLayout, cubes: &[Cube], surface_lightmaps: &[u16]) 
 fn rebuild_ground(entry: &[u8]) -> Result<Vec<u8>> {
     let length = le32(entry.get(..4).ok_or_else(|| corrupt("a short ground"))?) as usize;
     let columns = entry.get(4..4 + length).ok_or_else(|| corrupt("a short ground"))?;
-    ground_from_columns(columns, || decode_webp(&entry[4 + length..]))
+    ground_from_columns(columns, || decode_jxl(&entry[4 + length..]))
 }
 
 /// A GND from its columns and its lightmap atlas as RGBA (width, height, pixels), which `atlas` decodes if it has

@@ -89,7 +89,7 @@ mod tests {
         std::fs::remove_file(path).unwrap();
 
         assert_eq!(file.len() as u64, size);
-        assert_eq!(&file[..6], b"KAFRA\x02");
+        assert_eq!(&file[..6], b"KAFRA\x03");
         let offset = u64::from_le_bytes(file[6..14].try_into().unwrap()) as usize;
         assert_eq!(&file[HEADER_SIZE as usize..offset], b"raw bytes");
         let mut index = Vec::new();

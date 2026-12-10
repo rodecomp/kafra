@@ -22,7 +22,7 @@ The tests need no game data and no external tools. Tests that read a real `data.
 ## Test fixtures
 
 `tests/fixtures/sample.grf` and `tests/fixtures/sample.kafra` are generated. If a change alters what `kafra store`
-writes, regenerate them (this needs `cwebp` and `ffmpeg`) and commit the result:
+writes, regenerate them (this needs `cjxl` and `ffmpeg`) and commit the result:
 
 ```sh
 cargo run --release --example make_sample

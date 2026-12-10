@@ -1,6 +1,6 @@
 //! Storing a GRF into a `.kafra`: every file (but what `Options` leaves out); maps' textures, effects, illustrations,
-//! cards, minimaps, collection pictures and large UI pictures as WebP at quality 90; sounds as 32 kbit/s mono Opus;
-//! grounds (their lightmaps as WebP) and altitudes as columns; all in zstd chunks but the WebP and Opus files.
+//! cards, minimaps, collection pictures and large UI pictures as JPEG XL at distance 0.6; sounds as 32 kbit/s mono
+//! Opus; grounds (their lightmaps as JPEG XL) and altitudes as columns; all in zstd chunks but the JPEG XL and Opus files.
 //! Identical files are encoded and stored once.
 
 use std::cmp::Reverse;
@@ -25,8 +25,9 @@ const UI: &str = "data\\texture\\유저인터페이스\\";
 /// A zstd chunk's size before compression: a file read decompresses its whole chunk.
 const CHUNK: usize = 4 << 20;
 const ZSTD_LEVEL: i32 = 19;
-/// Pictures' and lightmaps' WebP quality: close to the original even zoomed in.
-const WEBP_QUALITY: u8 = 90;
+/// Pictures' and lightmaps' JPEG XL distance (0 is lossless, 1 "visually lossless"): close to the original even zoomed
+/// in, as close as WebP at quality 90 for nine pictures in ten.
+const JXL_DISTANCE: &str = "0.6";
 
 /// A file as it goes into the `.kafra`.
 #[derive(Clone)]
@@ -78,10 +79,10 @@ pub struct Summary {
 }
 
 /// Stores `grf`'s files into a `.kafra` at `out`, reading every one back and checking it (`verify::compare`) before
-/// it's written: one that doesn't come back right goes in as it was. Says how it goes on stderr. Needs cwebp and ffmpeg
+/// it's written: one that doesn't come back right goes in as it was. Says how it goes on stderr. Needs cjxl and ffmpeg
 /// on the PATH.
 pub fn store(grf: &Grf, out: &Path, options: &Options) -> io::Result<Summary> {
-    for tool in ["cwebp", "ffmpeg"] {
+    for tool in ["cjxl", "ffmpeg"] {
         if Command::new(tool).arg("-version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_err() {
             return Err(io::Error::new(io::ErrorKind::NotFound, format!("storing needs {tool} on the PATH")));
         }
@@ -286,27 +287,26 @@ fn picture(path: &str, bytes: &[u8], temp: &Path) -> Option<Encoded> {
     } else {
         DynamicImage::ImageRgb8(DynamicImage::ImageRgba8(rgba).into_rgb8())
     };
-    let data = webp(&input, alpha, temp)?;
+    let data = jxl(&input, alpha, temp)?;
     // Small pictures don't gain from it. The size is the rebuilt one, which `check` sets.
     (data.len() < bytes.len() / 2).then_some(Encoded { transform: kafra::IMAGE, flags, data, size: 0 })
 }
 
-/// A picture as lossy WebP at `WEBP_QUALITY`. With `lossy_alpha` (a real alpha channel) the alpha is lossy at the same
-/// quality; otherwise it's exact (colour keys, lightmap shadows).
-fn webp(image: &DynamicImage, lossy_alpha: bool, temp: &Path) -> Option<Vec<u8>> {
+/// A picture as lossy JPEG XL at `JXL_DISTANCE`. With `lossy_alpha` (a real alpha channel) the alpha is lossy at the
+/// same distance; otherwise it's exact (colour keys, lightmap shadows).
+fn jxl(image: &DynamicImage, lossy_alpha: bool, temp: &Path) -> Option<Vec<u8>> {
     std::fs::create_dir_all(temp).ok()?;
-    let (input, output) = (temp.join("in.png"), temp.join("out.webp"));
+    let (input, output) = (temp.join("in.png"), temp.join("out.jxl"));
     image.save_with_format(&input, ImageFormat::Png).ok()?;
-    let alpha_quality = if lossy_alpha { WEBP_QUALITY } else { 100 };
-    let status = Command::new("cwebp")
-        .args(["-quiet", "-q", &WEBP_QUALITY.to_string(), "-alpha_q", &alpha_quality.to_string(), "-m", "6", "-sharp_yuv"])
-        .args(["-exact", "-alpha_filter", "best"])
+    let alpha_distance = if lossy_alpha { JXL_DISTANCE } else { "0" };
+    let status = Command::new("cjxl")
         .arg(&input)
-        .arg("-o")
         .arg(&output)
+        .args(["--distance", JXL_DISTANCE, "--alpha_distance", alpha_distance, "--effort", "7", "--quiet"])
         .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
         .status()
-        .expect("cwebp");
+        .expect("cjxl");
     status.success().then(|| std::fs::read(&output).ok()).flatten()
 }
 
@@ -326,11 +326,11 @@ fn sound(bytes: &[u8], temp: &Path) -> Option<Encoded> {
     (data.len() < bytes.len()).then_some(Encoded { transform: kafra::SOUND, flags: 0, data, size: 0 })
 }
 
-/// A GND as columns and its lightmaps as one WebP: colours at `WEBP_QUALITY`, shadows (the alpha) exact.
+/// A GND as columns and its lightmaps as one JPEG XL: colours at `JXL_DISTANCE`, shadows (the alpha) exact.
 fn ground(bytes: &[u8], temp: &Path) -> Option<Encoded> {
     let ground = kafra::ground(bytes)?;
     let atlas = match ground.atlas {
-        Some(atlas) => webp(&DynamicImage::ImageRgba8(atlas), false, temp)?,
+        Some(atlas) => jxl(&DynamicImage::ImageRgba8(atlas), false, temp)?,
         None => Vec::new(),
     };
     Some(Encoded { transform: kafra::GROUND, flags: 0, data: kafra::ground_entry(&ground.columns, &atlas), size: bytes.len() as u32 })

@@ -62,8 +62,8 @@ fn every_file_comes_back() {
 #[test]
 fn gives_back_the_stored_data() {
     let kafra = sample();
-    let webp = kafra.read_stored("data/texture/sample/plain.png").unwrap();
-    assert_eq!((&webp[..4], &webp[8..12]), (&b"RIFF"[..], &b"WEBP"[..]));
+    let jxl = kafra.read_stored("data/texture/sample/plain.png").unwrap();
+    assert!(jxl.starts_with(&[0xFF, 0x0A]) || jxl.starts_with(b"\0\0\0\x0cJXL "));
     let opus = kafra.read_stored("data/wav/sample.wav").unwrap();
     assert_eq!(&opus[..4], b"OggS");
     let wav = kafra.read("data/wav/sample.wav").unwrap();
