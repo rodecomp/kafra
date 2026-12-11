@@ -114,11 +114,17 @@ fn image((width, height, mut pixels): (u32, u32, Vec<u8>), flags: u8) -> Result<
     } else {
         (pixels.as_chunks::<4>().0.iter().flat_map(|pixel| [pixel[0], pixel[1], pixel[2]]).collect(), ExtendedColorType::Rgb8)
     };
+    // Uncompressed, so the size depends only on the dimensions: decoders on different targets (32-bit, 64-bit) may
+    // round a few pixels differently, and a compressed size would then no longer match the one recorded.
     let mut out = Vec::new();
     let result = match flags & 3 {
-        TGA => image::codecs::tga::TgaEncoder::new(&mut out).write_image(&bytes, width, height, color),
-        PNG => image::codecs::png::PngEncoder::new_with_quality(&mut out, image::codecs::png::CompressionType::Fast, Default::default())
-            .write_image(&bytes, width, height, color),
+        TGA => image::codecs::tga::TgaEncoder::new(&mut out).disable_rle().write_image(&bytes, width, height, color),
+        PNG => image::codecs::png::PngEncoder::new_with_quality(
+            &mut out,
+            image::codecs::png::CompressionType::Uncompressed,
+            image::codecs::png::FilterType::NoFilter,
+        )
+        .write_image(&bytes, width, height, color),
         _ => image::codecs::bmp::BmpEncoder::new(&mut out).write_image(&bytes, width, height, color),
     };
     result.map_err(|error| Error::Decode(format!("re-encoding the picture: {error}")))?;
