@@ -24,7 +24,7 @@ encoding_rs = { version = "0.8", optional = true }
 # zlib-rs inflates GRF files faster than the default backend.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"], optional = true }
 image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "tga"], optional = true }
-jxl-oxide = { version = "0.12", default-features = false, optional = true }
+jxl-oxide = { version = "0.12", default-features = false, features = ["rayon"], optional = true }
 opus-pure = { version = "0.2.2", optional = true }
 # Compresses harder than ruzstd can.
 zstd = { version = "0.13", optional = true }
